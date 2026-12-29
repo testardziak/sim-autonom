@@ -8,7 +8,7 @@ class System:
     def __init__(self, inputs: int, outputs: int, *reactivity: float):
         self.inputs = np.array([0.0] * inputs) # potencjały na wejściach
         self.outputs = np.array([0.0] * outputs) # potencjały na wyjściach
-        self.reactivity = reactivity if reactivity else None
+        self.reactivity = reactivity[0] if len(reactivity) == 1 else reactivity if reactivity else None
 
 class Receptor(System):
     def __init__(self):
@@ -28,7 +28,7 @@ class Alimentator(System):
 
 class Homeostat(System):
     def __init__(self):
-        super.__init__(2, 2, -1.0)
+        super().__init__(2, 2, -1.0)
 
     def react(self):
         out = (self.inputs[0] + self.inputs[1] - 2.0) / 2.0 * self.reactivity
