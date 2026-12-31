@@ -1,16 +1,23 @@
 import gymnasium as gym
 import numpy as np
-from random import uniform
+import random
 from copy import deepcopy
 import math
+from Box2D import b2World, b2CircleShape, b2PolygonShape
 
 
-def vec_norm(x: float, y: float):
-    if math.sqrt(x**2 + y**2) != 1.0:
-        x /= math.sqrt(x**2 + y**2)
-        y /= math.sqrt(x**2 + y**2)
-        return x, y
-    return x, y
+
+def vec_norm_2(x: float, y: float):
+    length = math.hypot(x, y)
+    if length == 0.0:
+        return 0.0, 0.0
+    return x / length, y / length
+
+def vec_norm_3(x: float, y: float, z: float):
+    length = math.hypot(x, y, z)
+    if length == 0.0:
+        return 0.0, 0.0, 0.0
+    return x / length, y / length, z / length
 
 def rotate(x: float, y: float, angle: float):
     x_rot = x * math.cos(angle) - y * math.sin(angle)
@@ -29,9 +36,66 @@ class Receptor(System):
         super().__init__(1, 1, 1.0)
 
 
-    def receive(self):
+class ReceptorPozycji(System):
+    def __init__(self):
+        super().__init__(3, 3, 1.0)
+
+    def perceive(self, side: float):
+        self.outputs[0] = self.inputs[0] / side
+        self.outputs[1] = self.inputs[1] / side
+        self.outputs[2] = self.inputs[2] / side
+        return self.outputs
+
+class ReceptorKierunku(System):
+    def __init__(self):
+        super().__init__(3, 3, 1.0)
+
+    def perceive(self):
+        x, y, z = self.inputs[0], self.inputs[1], self.inputs[2]
+        x, y, z = vec_norm_3(x, y, z)
+        self.outputs[0] = x
+        self.outputs[1] = y
+        self.outputs[2] = z
+        return self.outputs
+
+class ReceptorKierunkuOka(System):
+    def __init__(self):
+        super().__init__(3, 3, 1.0)
+
+    def perceive(self):
+        x, y, z = self.inputs[0], self.inputs[1], self.inputs[2]
+        x, y, z = vec_norm_3(x, y, z)
+        self.outputs[0] = x
+        self.outputs[1] = y
+        self.outputs[2] = z
+        return self.outputs
+
+
+class ReceptorOdleglosci(Receptor):
+    def __init__(self):
+        super().__init__()
+
+    def perceive(self):
+        reaction = math.e ** (-self.inputs[0])
+        self.outputs[0] = reaction
+        return reaction
+
+class DetektorPlanktonu(System):
+    def __init__(self):
+        super().__init__(1, 1, 1.0)
+
+    def perceive(self):
+        self.outputs[0] = 1.0 if self.inputs[0] > 0.5 else 0.0
+        return self.outputs[0]
+
+class ReceptorEnergii(System): # proprioreceptor
+    def __init__(self):
+        super().__init__(1, 1, 0.001)
+
+    def perceive(self):
         self.outputs[0] = self.inputs[0] * self.reactivity
         return self.outputs[0]
+
 
 class Alimentator(System):
     def __init__(self):
@@ -39,6 +103,49 @@ class Alimentator(System):
 
     def karm(self):
         return
+
+class Efektor(System):
+    def __init__(self, prog: float):
+        super().__init__(2, 1, 1.0)
+        self.prog = prog
+
+class Efektor3(System):
+    def __init__(self, prog: float):
+        super().__init__(4, 3, 1.0)
+        self.prog = prog
+
+class EfektorRuchu(Efektor):
+    def __init__(self):
+        super().__init__(0.9)
+
+    def react(self):
+        if self.inputs[0] >= self.prog:
+            self.outputs[0] = min(self.inputs[0] * self.inputs[1] * 0.02, self.inputs[1] * 0.02)
+            self.inputs = np.zeros(2)
+            return self.outputs[0]
+        self.outputs[0] = 0.0
+        return self.outputs[0]
+
+class EfektorAlimentacji(Efektor):
+    def __init__(self):
+        super().__init__(0.9)
+
+    def react(self):
+        if self.inputs[0] >= self.prog:
+            self.outputs[0] = min(self.inputs[0] * self.inputs[1] * 0.2, self.inputs[1] * 0.2)
+            self.inputs = np.zeros(2)
+            return self.outputs[0]
+        self.outputs[0] = 0.0
+        return self.outputs[0]
+
+class EfektorKierunku(Efektor3): # oka lub ruchu
+    def __init__(self):
+        super().__init__(0.0)
+
+    def react(self):
+        self.outputs = self.inputs[0:3] * self.inputs[3]
+        return self.outputs
+
 
 class Homeostat(System):
     def __init__(self):
@@ -85,7 +192,7 @@ class Akumulator(System):
 
 class Korelator(System):
     def __init__(self):
-        super().__init__(11, 9, 1.0)
+        super().__init__(13, 9, 1.0)
 
     def react(self):
         position = self.inputs[0:3]
@@ -93,33 +200,81 @@ class Korelator(System):
         energy_lvl = self.inputs[5]
         mov_dir = self.inputs[6:9]
         oko_dir = self.inputs[9:12]
+        pot_homeostat = self.inputs[12]
+
+        mov_dir_out = self.outputs[0:3]
+        propeller = self.outputs[3]
+        oko_dir_out = self.outputs[4:7]
+        alimentator = self.outputs[7]
+
         if oko[1] == 1.0:
             mov_x = mov_dir[0]
             mov_y = mov_dir[1]
-            mov_x, mov_y = vec_norm(mov_x, mov_y)
+            mov_x, mov_y = vec_norm_2(mov_x, mov_y)
             if math.fabs((mov_x - oko_dir[0]) + (mov_y - oko_dir[1])) > 0.05:
-                position[0] += mov_x
-                position[1] += mov_y
+                self.outputs[8] = self.inputs[3] # alimentacja lub jej brak
+                # assign new movement direction to outputs
+                self.outputs[3] = 1.0 # propeller force
             else:
                 mov_x, mov_y = rotate(mov_x, mov_y, math.pi/100.0)
-                mov_dir[0] = mov_x
-                mov_dir[1] = mov_y
+                # assign new movement direction to outputs
+                self.outputs[0] = mov_x
+                self.outputs[1] = mov_y
+                # no propeller
+                self.outputs[3] = 0.0
         else:
             x = oko_dir[0]
             y = oko_dir[1]
-            x, y = vec_norm(x, y) 
+            x, y = vec_norm_2(x, y)
             x, y = rotate(x, y, math.pi/100.0)
-            oko_dir[0] = x
-            oko_dir[1] = y
+            # assigning new eye direction to outputs
+            self.outputs[4] = x
+            self.outputs[5] = y
         return
+
+
+class Autonom(System):
+    def __init__(self):
+        super().__init__(13, 8, 1.0)
+        self.homeostat = Homeostat()
+        self.akumulator = Akumulator(1000.0)
+        self.korelator = Korelator()
+
+        self.r_pozycji = ReceptorPozycji()  # 3 (2)
+        self.r_old = ReceptorOdleglosci() # 1
+        self.detektor = DetektorPlanktonu() # 1
+        self.energia = ReceptorEnergii() # 1
+        self.r_kierunku = ReceptorKierunku() # 3 (2)
+        self.r_k_oka = ReceptorKierunkuOka() # 3 (2)
+        self.alimentator = Alimentator() # 1
+
+        self.e_k_ruchu = EfektorKierunku()
+        self.naped = EfektorRuchu()
+        self.e_k_oka = EfektorKierunku()
+        self.e_alimentator = EfektorAlimentacji()
+
+        self.env = None
     
     
 
 
 class Aquarium(gym.Env):
-    def __init__(self, side: float, *xyz):
-        self.max_dimenstion = side
-        self.agent_pos = np.array([x if len(xyz) == 3 and x <= side and type(x) == float else uniform(0, side) for x in xyz])
+    def __init__(self, side=10.0):
+        self.side = side
+        self.dt = 1.0 / 60.0
+        self.world = b2World(gravity=(0, 0), doSleep=True)
+        self._create_walls()
+
+        self.agent = self.world.CreateDynamicBody(
+            position=(side / 2.0, side / 2.0),
+            linearDamping=2.0,
+        )
+
+        self.agent.CreateCircleFixture(
+            shape=b2CircleShape(radius=0.25),
+            density=1.0,
+            friction=0.2,
+        )
 
         self.observation_space = gym.spaces.Dict({
             "continuous": gym.spaces.Box(low=np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), high=np.array([side, side, side, 2*side, 1.0, np.inf, np.inf, 1.0, 1.0, 1.0])),
@@ -141,18 +296,32 @@ class Aquarium(gym.Env):
         # 1 propeller force
         # 3 eye pointing modificators
         # 1 efektor-alimentator
+    def _create_walls(self):
+        side = self.side
+        thickness = 0.2
+        walls = [
+            ((side/2.0, 0.0), (side/2.0, thickness)),
+            ((side/2.0, side), (side/2.0, thickness)),
+            ((0, side / 2), (thickness, side / 2)),
+            ((side, side / 2), (thickness, side / 2)),
+        ]
+        for position, half_size in walls:
+            self.world.CreateStaticBody(
+                position=position,
+                shapes=b2PolygonShape(box=half_size),
+            )
 
-        def step(self, action):
-            return
+    def step(self, action):
+        return
 
-        def render(self):
-            return
+    def render(self):
+        return
 
-        def reset(self):
-            pass
+    def reset(self):
+        pass
 
-        def close(self):
-            pass
+    def close(self):
+        pass
 
 
 
